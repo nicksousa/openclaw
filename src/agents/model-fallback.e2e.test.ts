@@ -120,6 +120,28 @@ describe("runWithModelFallback", () => {
     });
   });
 
+  it("falls back on rate limit when 429 is in response.status (Axios/Google SDK shape)", async () => {
+    const err = Object.assign(new Error("Request failed"), { response: { status: 429 } });
+    await expectFallsBackToHaiku({
+      provider: "google",
+      model: "gemini-2.0",
+      firstError: err,
+    });
+  });
+
+  it("falls back on rate limit when message is only in response.data.error.message", async () => {
+    const err = Object.assign(new Error("Request failed"), {
+      response: {
+        data: { error: { message: "429 Resource Exhausted" } },
+      },
+    });
+    await expectFallsBackToHaiku({
+      provider: "google",
+      model: "gemini-2.0",
+      firstError: err,
+    });
+  });
+
   it("skips providers when all profiles are in cooldown", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-auth-"));
     const provider = `cooldown-test-${crypto.randomUUID()}`;

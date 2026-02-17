@@ -69,6 +69,12 @@ function getStatusCode(err: unknown): number | undefined {
   if (typeof candidate === "string" && /^\d+$/.test(candidate)) {
     return Number(candidate);
   }
+  const res = (err as { response?: { status?: unknown; statusCode?: unknown } }).response;
+  if (res && typeof res === "object") {
+    const c = res.status ?? res.statusCode;
+    if (typeof c === "number") return c;
+    if (typeof c === "string" && /^\d+$/.test(c)) return Number(c);
+  }
   return undefined;
 }
 
@@ -91,26 +97,71 @@ function getErrorCode(err: unknown): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function getErrorMessage(err: unknown): string {
-  if (err instanceof Error) {
-    return err.message;
-  }
-  if (typeof err === "string") {
-    return err;
-  }
-  if (typeof err === "number" || typeof err === "boolean" || typeof err === "bigint") {
-    return String(err);
-  }
-  if (typeof err === "symbol") {
-    return err.description ?? "";
-  }
-  if (err && typeof err === "object") {
-    const message = (err as { message?: unknown }).message;
-    if (typeof message === "string") {
-      return message;
+function collectErrorMessageCandidates(err: unknown): string[] {
+  const out: string[] = [];
+  const seen = new WeakSet<object>();
+  const MAX_DEPTH = 8;
+
+  const push = (value: unknown) => {
+    if (typeof value !== "string") {
+      return;
     }
-  }
-  return "";
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (!out.includes(trimmed)) {
+      out.push(trimmed);
+    }
+  };
+
+  const visit = (value: unknown, depth: number) => {
+    if (depth > MAX_DEPTH) {
+      return;
+    }
+    if (typeof value === "string") {
+      push(value);
+      return;
+    }
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+      push(String(value));
+      return;
+    }
+    if (typeof value === "symbol") {
+      push(value.description ?? "");
+      return;
+    }
+    if (!value || typeof value !== "object") {
+      return;
+    }
+    if (seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+
+    const message = (value as { message?: unknown }).message;
+    push(message);
+
+    const res = (value as {
+      response?: { data?: { error?: { message?: unknown }; message?: unknown } };
+    }).response;
+    if (res?.data && typeof res.data === "object") {
+      const d = res.data as { error?: { message?: unknown }; message?: unknown };
+      if (d.error && typeof d.error === "object") {
+        push((d.error as { message?: unknown }).message);
+      }
+      push(d.message);
+    }
+
+    visit((value as { cause?: unknown }).cause, depth + 1);
+  };
+
+  visit(err, 0);
+  return out;
+}
+
+function getErrorMessage(err: unknown): string {
+  return collectErrorMessageCandidates(err)[0] ?? "";
 }
 
 function hasTimeoutHint(err: unknown): boolean {
@@ -173,11 +224,17 @@ export function resolveFailoverReasonFromError(err: unknown): FailoverReason | n
     return "timeout";
   }
 
-  const message = getErrorMessage(err);
-  if (!message) {
+  const messages = collectErrorMessageCandidates(err);
+  if (messages.length === 0) {
     return null;
   }
-  return classifyFailoverReason(message);
+  for (const message of messages) {
+    const reason = classifyFailoverReason(message);
+    if (reason) {
+      return reason;
+    }
+  }
+  return null;
 }
 
 export function describeFailoverError(err: unknown): {

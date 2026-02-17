@@ -357,4 +357,11 @@ describe("classifyFailoverReason", () => {
       "rate_limit",
     );
   });
+
+  it("classifies API rate limit reached (user-facing message) as rate_limit", () => {
+    expect(classifyFailoverReason("API rate limit reached")).toBe("rate_limit");
+    expect(classifyFailoverReason("⚠️ API rate limit reached. Please try again later.")).toBe(
+      "rate_limit",
+    );
+  });
 });

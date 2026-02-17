@@ -15,6 +15,51 @@ describe("failover-error", () => {
     expect(resolveFailoverReasonFromError({ status: 400 })).toBe("format");
   });
 
+  it("infers rate_limit from 429 in response.status (Axios/Google SDK shape)", () => {
+    expect(resolveFailoverReasonFromError({ response: { status: 429 } })).toBe("rate_limit");
+    expect(resolveFailoverReasonFromError({ message: "Request failed", response: { status: 429 } })).toBe(
+      "rate_limit",
+    );
+  });
+
+  it("infers rate_limit from 429 in response.statusCode", () => {
+    expect(resolveFailoverReasonFromError({ response: { statusCode: 429 } })).toBe("rate_limit");
+  });
+
+  it("infers rate_limit from nested response message when top-level message is generic", () => {
+    const err = {
+      message: "Request failed",
+      response: {
+        data: {
+          error: { message: "429 Resource Exhausted" },
+        },
+      },
+    };
+    expect(resolveFailoverReasonFromError(err)).toBe("rate_limit");
+  });
+
+  it("infers rate_limit from cause when top-level message is empty", () => {
+    const inner = new Error("resource_exhausted");
+    const outer = Object.assign(new Error(""), { cause: inner });
+    expect(resolveFailoverReasonFromError(outer)).toBe("rate_limit");
+  });
+
+  it("handles cyclic cause chains without hanging", () => {
+    const err = new Error("");
+    (err as Error & { cause?: unknown }).cause = err;
+    expect(resolveFailoverReasonFromError(err)).toBeNull();
+  });
+
+  it("coerces error with only response.status 429 into FailoverError", () => {
+    const err = Object.assign(new Error("Request failed"), { response: { status: 429 } });
+    const coerced = coerceToFailoverError(err, { provider: "google", model: "gemini-2.0" });
+    expect(coerced).not.toBeNull();
+    expect(coerced?.reason).toBe("rate_limit");
+    expect(coerced?.status).toBe(429);
+    expect(coerced?.provider).toBe("google");
+    expect(coerced?.model).toBe("gemini-2.0");
+  });
+
   it("infers format errors from error messages", () => {
     expect(
       resolveFailoverReasonFromError({
